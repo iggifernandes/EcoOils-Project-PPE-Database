@@ -1,4 +1,4 @@
-const VERSION = '2.24.0';   // <-- the ONE version line. Bump it on every change (page shows it too)
+const VERSION = '2.25.0';   // <-- the ONE version line. Bump it on every change (page shows it too)
 /**
  * EcoOils Mentari — PPE Request • Approval • Store Issue System
  * Backend (Google Apps Script bound to the Google Sheet)
@@ -239,6 +239,7 @@ function doPost(e) {
     if (!isA) return json_({ ok: false, error: 'NOT_ALLOWED' });
     switch (p.action) {
       case 'resetData': return json_(resetData_(p, u));
+      case 'importHistory': return json_(importHistory_(u));
       case 'approve': return json_(approve_(p, u));
       case 'reject': return json_(reject_(p, u));
       case 'void': return json_(void_(p, u));
@@ -358,6 +359,105 @@ function loginVerify_(p) {
 /* ===== Reset test data (v2.22): OWNER only, typed confirmation. Stock quantities -> 0 (rows, sizes and minimum levels kept) and the movement log, deliveries,
  * requests, loans, handovers and signed-sheet records are emptied. Users, Items catalogue, Personnel, Recipients and Training results are KEPT.
  * scope 'stock' = stock + deliveries + stock log only; 'all' = everything above. Files already in Drive are not deleted. One Audit line is written. ===== */
+/* ===== PPE history import (Microsoft Forms issuance record, Nov 2025 - Sep 2026) =====
+   Owner runs importHistory once (from the editor, or the Admin button). Writes one Issued request per person per date, marked Verified = 'Imported'.
+   Does NOT touch stock, sends NO emails, and is safe to run twice (a HIS-nnn ReqID already in Requests is skipped). Row = [date, PersonID, item, size, qty, note, form row(s)] */
+const HIST_ROWS = [
+  ["2026-02-09", "P005", "Gloves - PU Coated General (EN 388)", "M", 1, "", "1"],
+  ["2026-02-13", "P013", "Safety Glasses", "Dark", 1, "", "2"],
+  ["2026-02-13", "P005", "Safety Glasses", "Dark", 1, "", "3"],
+  ["2026-02-13", "P012", "Safety Glasses", "Dark", 1, "", "4"],
+  ["2026-02-13", "P013", "Gloves - PU Coated General (EN 388)", "XL", 1, "", "5"],
+  ["2026-02-13", "P011", "Safety Glasses", "Dark", 1, "", "6"],
+  ["2026-02-13", "P015", "Safety Glasses", "Dark", 1, "", "7"],
+  ["2026-02-18", "P006", "Safety Glasses", "Dark", 1, "", "8"],
+  ["2026-02-18", "P006", "Safety Helmet - White", "", 1, "", "9"],
+  ["2026-02-18", "P006", "Helmet Chin Strap", "", 1, "", "9"],
+  ["2026-02-18", "P006", "Gloves - PU Coated General (EN 388)", "L", 1, "", "10"],
+  ["2026-02-18", "P001", "Over Glasses (Fit-Over)", "Clear", 1, "", "11"],
+  ["2026-02-26", "P019", "Coverall (Regular)", "3XL", 1, "Visitor coverall (recorded to named person)", "12"],
+  ["2026-02-25", "P020", "Coverall (Regular)", "2XL", 1, "Visitor coverall (recorded to named person)", "13"],
+  ["2026-02-26", "P002", "Coverall (Regular)", "M", 1, "Shirt/pants type (non FRC)", "14"],
+  ["2026-02-26", "P006", "Coverall (Regular)", "L", 1, "Visitor coverall (recorded to named person)", "15"],
+  ["2026-02-18", "P006", "Coverall (Regular)", "L", 1, "Visitor coverall (recorded to named person)", "16"],
+  ["2026-01-14", "P001", "Coverall (Regular)", "L", 1, "Visitor coverall (recorded to named person)", "17"],
+  ["2026-01-14", "P001", "Coverall (Regular)", "L", 1, "", "18"],
+  ["2025-11-01", "P004", "Coverall (Regular)", "L", 2, "Visitor coverall (recorded to named person)", "19,20"],
+  ["2025-11-01", "P011", "Coverall (Regular)", "M", 3, "", "21,22,23"],
+  ["2025-11-01", "P017", "Coverall (Regular)", "2XL", 3, "", "24,25,26"],
+  ["2025-11-01", "P005", "Coverall (Regular)", "XL", 3, "", "27,28,29"],
+  ["2025-11-01", "P013", "Coverall (Regular)", "XL", 3, "", "30,31,32"],
+  ["2025-11-01", "P012", "Coverall (Regular)", "XL", 3, "", "33,34,35"],
+  ["2025-11-01", "P015", "Coverall (Regular)", "L", 3, "", "36,37,38"],
+  ["2025-11-01", "P016", "Coverall (Regular)", "XL", 3, "", "39,40,41"],
+  ["2025-11-01", "P009", "Coverall (Regular)", "M", 3, "", "42,43,44"],
+  ["2025-11-01", "P014", "Coverall (Regular)", "XL", 3, "", "45,46,47"],
+  ["2025-11-01", "P010", "Coverall (Regular)", "3XL", 3, "", "48,49,50"],
+  ["2025-11-01", "P002", "Coverall (Regular)", "M", 3, "", "51,61,62"],
+  ["2026-03-03", "P013", "Safety Glasses", "Clear", 1, "", "52"],
+  ["2026-03-13", "P003", "Safety Boots (S3)", "EU 42", 1, "", "53"],
+  ["2026-03-13", "P006", "Safety Boots (S3)", "EU 43", 1, "", "54"],
+  ["2026-03-17", "P002", "Safety Glasses", "Dark", 1, "", "55"],
+  ["2026-03-17", "P010", "Safety Helmet - White", "", 1, "", "56"],
+  ["2026-03-17", "P010", "Helmet Chin Strap", "", 1, "", "56"],
+  ["2026-03-27", "P012", "Safety Glasses", "Clear", 1, "", "57"],
+  ["2026-04-21", "P013", "Gloves - PU Coated General (EN 388)", "9", 1, "Replacement for lost pair", "58"],
+  ["2026-04-25", "P004", "Gloves - PU Coated General (EN 388)", "9", 1, "", "59"],
+  ["2026-04-30", "P003", "Helmet Suspension / Liner", "", 1, "", "60"],
+  ["2025-11-01", "P007", "Coverall (Regular)", "2XL", 3, "", "63,64,65"],
+  ["2025-11-01", "P019", "Coverall (Regular)", "4XL", 1, "Visitor coverall (recorded to named person)", "66"],
+  ["2026-02-01", "P008", "Gloves - PU Coated General (EN 388)", "9", 1, "", "67"],
+  ["2026-06-11", "P018", "Safety Boots (S3)", "EU 42", 1, "", "68"],
+  ["2026-07-20", "P013", "Gloves - PU Coated General (EN 388)", "9", 1, "Temporary use - not returned", "69"],
+  ["2026-09-19", "P004", "Safety Boots (S3)", "EU 42", 1, "", "70"],
+  ["2025-11-01", "P013", "Gloves - PU Coated General (EN 388)", "9", 1, "KONG gloves, given November 2025", "extra"],
+  ["2025-11-01", "P013", "Safety Glasses", "Clear", 1, "Given November 2025", "extra"],
+  ["2025-11-01", "P013", "FR Coverall (Blue)", "XL", 2, "Signed for by Shabbir (November 2025)", "extra"]
+];
+
+function importHistory_(u) {
+  if (u && !u.owner) return { ok: false, error: 'NOT_ALLOWED' };
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const ppl = rows_('Personnel'), have = {}, sh = sh_('Requests'), groups = {}, order = [];
+    rows_('Requests').forEach(function (r) { have[String(r.ReqID)] = 1; });
+    HIST_ROWS.forEach(function (h) { const k = h[0] + '|' + h[1]; if (!groups[k]) { groups[k] = []; order.push(k); } groups[k].push(h); });
+    order.sort();
+    let n = 0, skipped = 0, miss = [];
+    order.forEach(function (k, i) {
+      const reqId = 'HIS-' + ('000' + (i + 1)).slice(-3);
+      if (have[reqId]) { skipped++; return; }
+      const g = groups[k], per = ppl.filter(function (x) { return String(x.PersonID) === String(g[0][1]); })[0];
+      if (!per) { miss.push(g[0][1]); return; }
+      const items = JSON.stringify(g.map(function (h) { return { item: h[2], size: BOOT_ITEMS.indexOf(h[2]) >= 0 ? bootNorm_(String(h[3]).replace(/^EU\s*/i, '')) : h[3], qty: h[4] }; }));
+      const notes = g.map(function (h) { return h[5]; }).filter(function (x, j, a) { return x && a.indexOf(x) === j; }).join(' | ');
+      const at = new Date(g[0][0] + 'T09:00:00+07:00');
+      const o = { ReqID: reqId, CreatedAt: at, PersonID: per.PersonID, Name: per.Name, Company: per.Company, Email: per.Email || '', Verified: 'Imported', Sponsor: '', Items: items, Reason: 'Imported history', Remark: '',
+        PhotoId: '', Flags: 'IMPORTED', Status: 'Issued', TokenHash: '', ApprovedBy: 'Import', ApprovedAt: at, ApprovedItems: items, OtpHash: '', OtpExpires: '', Tries: 0, IssuedBy: 'Import', IssuedAt: at,
+        ReceiptCode: 'IMPORT-' + reqId.slice(4), Note: 'Imported from Microsoft Forms issuance record (form rows ' + g.map(function (h) { return h[6]; }).join(', ') + ')' + (notes ? ' | ' + notes : ''), Reminded: '', Pool: pool_(per.Pool) };
+      sh.appendRow(SHEETS.Requests.map(function (c) { return o[c] === undefined ? '' : o[c]; }));
+      n++;
+    });
+    audit_('', 'IMPORT_HISTORY', u ? u.name : 'Editor', n + ' added, ' + skipped + ' already there' + (miss.length ? ', missing person ' + miss.join(',') : ''));
+    return { ok: true, added: n, skipped: skipped, missing: miss };
+  } finally { lock.releaseLock(); }
+}
+function importHistory() { const r = importHistory_(null); Logger.log(JSON.stringify(r)); return r; }
+
+/* Full PPE record of one person (all Issued requests, oldest first) as an e-mail block, EN + Bahasa Indonesia */
+function histHtml_(personId) {
+  if (!personId || String(personId) === 'NEW') return '';
+  const rs = rows_('Requests').filter(function (x) { return String(x.PersonID) === String(personId) && x.Status === 'Issued'; })
+    .sort(function (a, b) { return new Date(a.IssuedAt || a.CreatedAt) - new Date(b.IssuedAt || b.CreatedAt); });
+  if (!rs.length) return '';
+  const body = rs.slice(-40).map(function (x) {
+    let it = []; try { it = JSON.parse(x.ApprovedItems || x.Items); } catch (e) { }
+    return '<tr><td style="padding:3px 8px 3px 0;white-space:nowrap;vertical-align:top">' + Utilities.formatDate(new Date(x.IssuedAt || x.CreatedAt), 'Asia/Jakarta', 'dd MMM yyyy') + '</td><td style="padding:3px 0">' + esc_(itemsText_(it)) +
+      (x.Verified === 'Imported' ? ' <span style="color:#777">(earlier record / catatan lama)</span>' : '') + '</td></tr>';
+  }).join('');
+  return '<div style="background:#f4f8f6;padding:8px 12px;border-radius:8px;margin:12px 0"><b>Your PPE record so far / Catatan APD Anda sampai saat ini</b><table style="font-size:13px;border-collapse:collapse;margin-top:4px">' + body + '</table></div>';
+}
+
 function resetData_(p, u) {
   if (!u.owner) return { ok: false, error: 'NOT_ALLOWED' };
   if (String(p.confirm || '').trim().toUpperCase() !== 'RESET') return { ok: false, error: 'CONFIRM_REQUIRED' };
@@ -752,7 +852,7 @@ function issue_(p, u) {
       '<p>Dear ' + esc_(r.Sponsor || r.Name) + ',</p><p>' + (r.Sponsor ? '<b>' + esc_(r.Name) + '</b> received / menerima:' : 'You received / Anda menerima:') + '</p><p><b>' + esc_(itemsText_(items)) + '</b></p>' +
       '<p>Issued by / Oleh: ' + esc_(u.name) + '<br>' + fmt_(now) + '<br>Ref: ' + r.ReqID + '<br>Receipt / Bukti: <b>' + receipt + '</b></p>' +
       (lo.length ? '<p style="background:#fef0c7;padding:8px 12px;border-radius:8px"><b>On loan / Pinjaman:</b> ' + esc_(itemsText_(lo)) + '<br>This stays store property. Return it to the PPE store when the job is finished (reminder after ' + fmt_(due) + '). Check it before every use. If it is damaged or has stopped a fall, do not use it – return it to the store.<br>Tetap milik gudang. Kembalikan ke gudang APD setelah pekerjaan selesai. Periksa sebelum dipakai; jika rusak atau pernah menahan jatuh, jangan dipakai – kembalikan.</p>' : '') +
-      careMail_(items) + '<p style="font-size:13px;color:#555">If this is wrong, contact HSSE immediately. / Jika tidak benar, hubungi HSSE segera.</p>'), r.Sponsor ? prop_('ADMIN_EMAIL') : ''); } catch (e) { }
+      histHtml_(addedId || r.PersonID) + careMail_(items) + '<p style="font-size:13px;color:#555">If this is wrong, contact HSSE immediately. / Jika tidak benar, hubungi HSSE segera.</p>'), r.Sponsor ? prop_('ADMIN_EMAIL') : ''); } catch (e) { }
     if (low.length) adminMail_('Low PPE stock', tpl_('Low stock', '<p>' + low.map(esc_).join('<br>') + '</p>'));
     return { ok: true, receipt: receipt, at: now.toISOString() };
   } finally { lock.releaseLock(); }
@@ -944,7 +1044,7 @@ function handoverMsg_(per, line, item, reqId, receipt, by, now) {
     '<p>Dear ' + esc_(per.Name) + ',</p><p>You were handed / Anda menerima:</p><p><b>' + esc_(txt) + '</b>' + (line.nameOn ? '<br>Name on item / Nama pada item: <b>' + esc_(line.nameOn) + '</b>' : '') + '</p>' + note +
     '<p>Handed over by / Diserahkan oleh: ' + esc_(by) + '<br>' + fmt_(now) + '<br>Ref: ' + reqId + '<br>Receipt / Bukti: <b>' + receipt + '</b></p>' +
     '<p style="background:#e8f3ee;padding:8px 12px;border-radius:8px">Your signature on the handover sheet confirms you received it. / Tanda tangan Anda pada lembar serah terima menegaskan bahwa Anda telah menerimanya.</p>' +
-    careMail_([{ item: item }]) + '<p style="font-size:13px;color:#555">If this is wrong, contact HSSE immediately. / Jika tidak benar, hubungi HSSE segera.</p>') };
+    histHtml_(per.PersonID) + careMail_([{ item: item }]) + '<p style="font-size:13px;color:#555">If this is wrong, contact HSSE immediately. / Jika tidak benar, hubungi HSSE segera.</p>') };
 }
 function handoverMail_(per, line, item, reqId, receipt, by, now) {
   const m = handoverMsg_(per, line, item, reqId, receipt, by, now);
