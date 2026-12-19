@@ -1,4 +1,4 @@
-const VERSION = '2.25.2';   // <-- the ONE version line. Bump it on every change (page shows it too)
+const VERSION = '2.26.0';   // <-- the ONE version line. Bump it on every change (page shows it too)
 /**
  * EcoOils Mentari — PPE Request • Approval • Store Issue System
  * Backend (Google Apps Script bound to the Google Sheet)
