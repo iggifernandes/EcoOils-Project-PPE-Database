@@ -207,6 +207,7 @@ function doPost(e) {
       case 'submit': return json_(submit_(p));
       case 'status': return json_(status_(p));
       case 'cancel': return json_(cancel_(p));
+      case 'resendCode': return json_(resendCode_(p));
       case 'trainDone': return json_(trainDone_(p));
       case 'loginStart': return json_(loginStart_(p));
       case 'loginVerify': return json_(loginVerify_(p));
@@ -222,6 +223,7 @@ function doPost(e) {
       case 'login': return json_({ ok: true, name: u.name, role: u.role, pool: u.owner ? 'All' : u.pool, owner: u.owner, version: VERSION });
       case 'queue': return json_(queue_(isA, u));
       case 'issue': return json_(issue_(p, u));
+      case 'resendStaff': return json_(resendStaff_(p, u));
       case 'stock': return json_(stock_(isA, uv));
       case 'deliveries': return json_(deliveries_(uv));
       case 'deliveryFile': return json_(deliveryFile_(p, uv));
@@ -537,7 +539,7 @@ function itemsText_(items) {
   return items.map(function (i) { return i.qty + ' x ' + i.item + (i.size ? ' (' + i.size + ')' : ''); }).join(', ');
 }
 function fmt_(d) { return Utilities.formatDate(new Date(d), 'Asia/Jakarta', 'dd MMM yyyy HH:mm') + ' WIB'; }
-function mail_(to, subject, body, cc) { const o = { to: to, subject: subject, htmlBody: body, name: 'EcoOils Mentari HSSE' }; if (cc) o.cc = cc; MailApp.sendEmail(o); }
+function mail_(to, subject, body, cc) { const o = { to: to, subject: subject, htmlBody: body, body: String(body).replace(/<(br|\/p|\/tr|\/div)[^>]*>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/\n{3,}/g, '\n\n').trim(), name: 'EcoOils Mentari HSSE' }; if (cc) o.cc = cc; MailApp.sendEmail(o); }
 function tpl_(title, inner) {
   return '<div style="font-family:Arial,sans-serif;max-width:520px;margin:auto;border:1px solid #ddd;border-radius:8px;overflow:hidden">' +
     '<div style="background:#0b5d3b;color:#fff;padding:14px 18px;font-size:18px"><b>' + title + '</b></div>' +
@@ -583,7 +585,7 @@ function receivedMail_(o) {
 /* Collection-code email. Used for approved requests and for self-service (no-approval) requests. */
 function codeMail_(o) {
   const link = prop_('FRONTEND_URL') + '?pass=' + o.id + '#' + o.otp;
-  mail_(o.to, (o.auto ? 'PPE pass code – no approval needed (' : 'PPE approved – collection code (') + o.id + ')' + (o.forName ? ' for ' + o.forName : ''),
+  mail_(o.to, o.subject || ((o.auto ? 'PPE pass code – no approval needed (' : 'PPE approved – collection code (') + o.id + ')' + (o.forName ? ' for ' + o.forName : '')),
     tpl_(o.auto ? 'PPE pass / Kode APD / Pas PPE' : 'PPE Approved / APD Disetujui / PPE Diluluskan',
       '<p>Dear ' + esc_(o.dear) + ',</p><p>' + (o.auto ? 'These items need no approval. Your request is recorded' + (o.forName ? ' for <b>' + esc_(o.forName) + '</b>' : '') + ' / Item ini tidak perlu persetujuan. Permintaan tercatat / Item ini tidak perlu kelulusan. Permintaan direkodkan:' :
         'The PPE request' + (o.forName ? ' for <b>' + esc_(o.forName) + '</b>' : '') + ' has been approved / Permintaan APD disetujui / Permintaan PPE diluluskan:') + '</p><p><b>' + esc_(o.items) + '</b></p>' +
@@ -751,6 +753,45 @@ function approve_(p, u) {
     audit_(r.ReqID, 'APPROVED', u.name, itemsText_(items));
     return { ok: true };
   } finally { lock.releaseLock(); }
+}
+
+/* ===== Resend the collection code (v2.26.0) =====
+   Crew deleted the email / it went to junk. A new 6-digit code replaces the old one (same expiry, tries reset). Never reveals the code on screen: it goes only to the e-mail on the request. */
+function resendRow_(row, why, actor) {
+  const r = getReq_(row);
+  if (r.Status !== 'Approved') return { ok: false, error: 'ALREADY_' + String(r.Status).toUpperCase() };
+  if (new Date() > new Date(r.OtpExpires)) return { ok: false, error: 'EXPIRED' };
+  const items = JSON.parse(r.ApprovedItems), otp = String(Math.floor(100000 + Math.random() * 900000));
+  try { codeMail_({ to: r.Email, id: r.ReqID, dear: r.Sponsor || r.Name, forName: r.Sponsor ? r.Name : '', items: itemsText_(items), otp: otp, exp: new Date(r.OtpExpires), auto: false,
+    subject: (why === 'reminder' ? 'Reminder: your PPE is waiting – new collection code (' : 'PPE collection code – sent again (') + r.ReqID + ')' }); }
+  catch (e) { return { ok: false, error: 'EMAIL_FAILED', detail: String(e) }; }
+  setReq_(row, { OtpHash: hash_(otp), Tries: 0 });
+  audit_(r.ReqID, 'CODE_RESENT', actor, why + ' / ' + r.Email);
+  return { ok: true };
+}
+function resendCode_(p) {
+  const cache = CacheService.getScriptCache(), lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const hit = function (key, max) { const n = Number(cache.get(key) || 0); if (n >= max) return true; cache.put(key, String(n + 1), 3600); return false; };
+    if (p.email) {   // lost code: by e-mail only; same answer whether or not anything was found (no list of who has requests)
+      const em = String(p.email).trim().toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) return { ok: false, error: 'BAD_EMAIL' };
+      if (hit('rse_' + hash_(em), 3)) return { ok: false, error: 'LOCKED_TRY_LATER' };
+      rows_('Requests').filter(function (x) { return x.Status === 'Approved' && String(x.Email).toLowerCase() === em && new Date() <= new Date(x.OtpExpires); })
+        .forEach(function (x) { const row = findRow_('Requests', 1, x.ReqID); if (row) resendRow_(row, 'by e-mail', x.Name); });
+      return { ok: true };
+    }
+    const row = findRow_('Requests', 1, p.id); if (!row) return { ok: false, error: 'INVALID_LINK' };
+    const r = getReq_(row);
+    if (hash_(p.token) !== r.TokenHash) return { ok: false, error: 'INVALID_LINK' };
+    if (hit('rsi_' + r.ReqID, 5)) return { ok: false, error: 'LOCKED_TRY_LATER' };
+    return resendRow_(row, 'by crew', r.Name);
+  } finally { lock.releaseLock(); }
+}
+function resendStaff_(p, u) {
+  const row = findRow_('Requests', 1, p.id); if (!row) return { ok: false, error: 'NOT_FOUND' };
+  if (!canPool_(u, getReq_(row).Pool)) return { ok: false, error: 'WRONG_POOL' };
+  return resendRow_(row, 'by ' + u.name, u.name);
 }
 
 function reject_(p, u) {
@@ -1204,9 +1245,9 @@ function dailyMaintenance() {
     if (r.Status === 'Requested' && now - new Date(r.CreatedAt) > 86400000) pend.push(r.Name + ' – ' + itemsText_(JSON.parse(r.Items)) + ' (' + r.ReqID + ')');
     if (r.Status === 'Approved') {
       if (now > new Date(r.OtpExpires)) { setReq_(row, { Status: 'Expired' }); audit_(r.ReqID, 'EXPIRED', 'System', 'Not collected'); }
-      else if (!r.Reminded && now - new Date(r.ApprovedAt) > 3 * 86400000) {
-        try { mail_(r.Email, 'Reminder: collect your PPE (' + r.ReqID + ')', tpl_('Reminder / Pengingat', '<p>Dear ' + esc_(r.Sponsor || r.Name) + ', approved PPE' + (r.Sponsor ? ' for ' + esc_(r.Name) : '') + ' is waiting at the store. Use the code in the approval email. Valid until ' + fmt_(r.OtpExpires) + '.<br>APD Anda sudah disetujui dan menunggu di gudang. Gunakan kode di email persetujuan.</p>')); } catch (e) { }
-        setReq_(row, { Reminded: 'Yes' }); audit_(r.ReqID, 'REMINDER_SENT', 'System', r.Email);
+      else if ((!r.Reminded && now - new Date(r.ApprovedAt) > 2 * 86400000) || (r.Reminded === 'Yes' && now - new Date(r.ApprovedAt) > 6 * 86400000)) {
+        const rr = resendRow_(row, 'reminder', 'System');   // a reminder carries a NEW code, so a deleted first mail does not matter
+        if (rr.ok) { setReq_(row, { Reminded: r.Reminded ? 'Yes2' : 'Yes' }); audit_(r.ReqID, 'REMINDER_SENT', 'System', r.Email); }
       }
     }
   });

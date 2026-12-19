@@ -96,7 +96,7 @@ header.eh .eh-l button.on,header.eh .eh-l button.active,header.eh .eh-l button[a
 <script>
 /* ======= CONFIG: paste your Apps Script Web App URL below ======= */
 const API_URL = 'https://script.google.com/macros/s/AKfycbzbZS0jQPbOaY_QNGS9zDa9YtjLS-JKyh8I3fr3nIZYYTBY-zTp1WNLQuXNxDJgRBx1/exec';
-const VERSION = 'v2.25.0';
+const VERSION = 'v2.26.0';
 document.getElementById('ver').textContent = VERSION;
 
 const T = {
@@ -243,6 +243,9 @@ Object.assign(T.en,{staffTab:'Staff login',pinL:'PIN (6 digits)',loginB:'Log in'
 Object.assign(T.en.ERR,{BAD_EMAIL:'Enter a valid email.',BAD_CODE:'Wrong code.',CODE_EXPIRED:'The code expired. Ask for a new one.',LOCKED_TRY_LATER:'Too many tries. Please wait a while.',EMAIL_FAILED:'The email could not be sent. Try again.',SESSION_EXPIRED:'Your session ended. Please log in again.'});
 Object.assign(T.id,{staffTab:'Masuk staf',pinL:'PIN (6 digit)',loginB:'Masuk',forgotPin:'Lupa PIN / atur PIN',setPinT:'Atur PIN Anda',newPin:'PIN baru (6 digit)',newPin2:'Ulangi PIN baru',savePin:'Simpan PIN dan masuk',pinMis:'Kedua PIN tidak sama.',pinSix:'PIN harus 6 digit.',emailStaff:'Email kerja Anda',sendCode:'Kirim kode masuk',codeSentTo:'Kode 6 digit dikirim ke',enterCode:'Masukkan kode',verify:'Masuk',changeEmail:'Pakai email lain',sessionEnded:'Sesi berakhir. Silakan masuk lagi.'});
 Object.assign(T.id.ERR,{BAD_EMAIL:'Masukkan email yang valid.',BAD_CODE:'Kode salah.',CODE_EXPIRED:'Kode kedaluwarsa. Minta kode baru.',LOCKED_TRY_LATER:'Terlalu banyak percobaan. Tunggu sebentar.',EMAIL_FAILED:'Email tidak dapat dikirim. Coba lagi.',SESSION_EXPIRED:'Sesi berakhir. Silakan masuk lagi.'});
+Object.assign(T.en,{resendBtn:'Send my code again',resendOk:'Sent. Check your inbox AND your Junk / Spam folder. The new code replaces the old one.',lostT:'Lost your code?',lostIntro:'Type the email you used. If you have an approved request we send a fresh code there (check Junk / Spam too).',lostBtn:'Send code to my email',lostOk:'If an approved request exists for this email, a new code has been sent. Check Junk / Spam too.',emailPh:'Your email',staffResend:'Resend code to email'});
+Object.assign(T.id,{resendBtn:'Kirim kode saya lagi',resendOk:'Terkirim. Cek kotak masuk DAN folder Junk / Spam. Kode baru menggantikan kode lama.',lostT:'Kode hilang?',lostIntro:'Ketik email yang Anda pakai. Jika ada permintaan yang disetujui, kode baru dikirim ke sana (cek juga Junk / Spam).',lostBtn:'Kirim kode ke email saya',lostOk:'Jika ada permintaan disetujui untuk email ini, kode baru sudah dikirim. Cek juga Junk / Spam.',emailPh:'Email Anda',staffResend:'Kirim ulang kode ke email'});
+Object.assign(T.ms,{resendBtn:'Hantar kod saya semula',resendOk:'Dihantar. Semak peti masuk DAN folder Junk / Spam. Kod baharu menggantikan kod lama.',lostT:'Kod hilang?',lostIntro:'Taip e-mel yang anda guna. Jika ada permintaan yang diluluskan, kod baharu dihantar ke sana (semak juga Junk / Spam).',lostBtn:'Hantar kod ke e-mel saya',lostOk:'Jika ada permintaan diluluskan untuk e-mel ini, kod baharu telah dihantar. Semak juga Junk / Spam.',emailPh:'E-mel anda',staffResend:'Hantar semula kod ke e-mel'});
 Object.assign(T.ms,{staffTab:'Log masuk staf',pinL:'PIN (6 digit)',loginB:'Log masuk',forgotPin:'Lupa PIN / tetapkan PIN',setPinT:'Tetapkan PIN anda',newPin:'PIN baharu (6 digit)',newPin2:'Ulang PIN baharu',savePin:'Simpan PIN dan log masuk',pinMis:'Kedua-dua PIN tidak sepadan.',pinSix:'PIN mesti 6 digit.',emailStaff:'E-mel kerja anda',sendCode:'Hantar kod log masuk',codeSentTo:'Kod 6 digit dihantar ke',enterCode:'Masukkan kod',verify:'Log masuk',changeEmail:'Guna e-mel lain',sessionEnded:'Sesi tamat. Sila log masuk semula.'});
 Object.assign(T.ms.ERR,{BAD_EMAIL:'Masukkan e-mel yang sah.',BAD_CODE:'Kod salah.',CODE_EXPIRED:'Kod tamat tempoh. Minta kod baharu.',LOCKED_TRY_LATER:'Terlalu banyak cubaan. Sila tunggu sebentar.',EMAIL_FAILED:'E-mel tidak dapat dihantar. Cuba lagi.',SESSION_EXPIRED:'Sesi tamat. Sila log masuk semula.'});
 Object.assign(T.en.ERR,{BAD_DOMAIN:'Use your company email (@ecooils.com.my or @ecooils.co.id).'});
@@ -401,14 +404,19 @@ async function submitReq(){
   $('pane').innerHTML = `<div class="card">${parts.map(pp=>`<div class="ok">${t(pp.auto?'sentAuto':'sent')}</div><p>${t('ref')}: <b>${esc(pp.id)}</b></p>`).join('')}<button class="p" onclick="eTab='mine';empInit()">${t('mine')}</button><button class="s" style="width:100%;margin-top:8px" onclick="eTab='care';empInit()">${t('careView')}</button></div>`;
 }
 async function mineView(){
-  const l = myList(); if(!l.length) return $('pane').innerHTML = `<div class="empty">${t('noReq')}</div>`;
+  const l = myList(); if(!l.length) return $('pane').innerHTML = `<div class="empty">${t('noReq')}</div>` + lostBox();
   $('pane').innerHTML = '<div id="ml"></div>';
   const rs = await Promise.all(l.map(x=>api({action:'status',id:x.id,token:x.token}).then(r=>({r,x}))));
   $('ml').innerHTML = rs.filter(z=>z.r.ok).map(({r,x})=>`<div class="card"><b>${esc(r.id)}</b> <span class="pill ${r.status}">${esc(r.status)}</span>
    <div class="items">${esc(itemsTxt(r.approvedItems||r.items))}</div><div class="small">${esc(t(r.status==='Approved'&&r.auto?'s_ApprovedAuto':'s_'+r.status))}<br>${fmt(r.createdAt)}${r.status==='Approved'?'<br>'+t('expires')+': '+fmt(r.expires):''}${r.status==='Issued'?'<br>'+fmt(r.issuedAt)+' · '+esc(r.receipt):''}${r.status==='Rejected'?'<br>'+esc(r.note):''}</div>
    ${r.status==='Issued'?`<button class="s" style="margin-top:8px" onclick="eTab='care';empInit()">${t('careView')}</button>`:''}
-   ${r.status==='Requested'?`<button class="d" style="margin-top:8px" onclick="cancelReq('${esc(x.id)}','${esc(x.token)}')">${t('cancel')}</button>`:''}</div>`).join('');
+   ${r.status==='Approved'?`<button class="s" style="margin-top:8px" onclick="resendMine('${esc(x.id)}','${esc(x.token)}',this)">${t('resendBtn')}</button><div class="small" id="rs_${esc(x.id)}"></div>`:''}
+   ${r.status==='Requested'?`<button class="d" style="margin-top:8px" onclick="cancelReq('${esc(x.id)}','${esc(x.token)}')">${t('cancel')}</button>`:''}</div>`).join('') + lostBox();
 }
+function lostBox(){ return `<div class="card"><b>${t('lostT')}</b><div class="small">${t('lostIntro')}</div><input id="lostEm" type="email" inputmode="email" autocomplete="email" placeholder="${t('emailPh')}"><button class="s" style="width:100%;margin-top:8px" onclick="lostSend(this)">${t('lostBtn')}</button><div id="lostMsg" class="small"></div></div>`; }
+async function lostSend(b){ const em=($('lostEm')||{}).value||''; b.disabled=true; const r=await api({action:'resendCode',email:em}); b.disabled=false; $('lostMsg').innerHTML = r.ok?'<div class="ok">'+t('lostOk')+'</div>':'<div class="err">'+E(r)+'</div>'; }
+async function resendMine(id,token,b){ b.disabled=true; const r=await api({action:'resendCode',id,token}); b.disabled=false; $('rs_'+id).innerHTML = r.ok?'<div class="ok">'+t('resendOk')+'</div>':'<div class="err">'+E(r)+'</div>'; }
+async function resendStaff(id,b){ b.disabled=true; const r=await api({action:'resendStaff',pin:S.pin,id}); b.disabled=false; $('m_'+id).innerHTML = r.ok?'<div class="ok">'+t('resendOk')+'</div>':'<div class="err">'+E(r)+'</div>'; }
 async function cancelReq(id,token){ const r = await api({action:'cancel',id,token}); if(!r.ok) alert(err(r.error)); mineView(); }
 
 /* ================= PASS (QR for the store) ================= */
@@ -610,7 +618,7 @@ function card(x){
     h += `<div class="items">${esc(itemsTxt(its))}</div><div class="small">${t('by')}: ${esc(x.ApprovedBy)} · ${fmt(x.ApprovedAt)} · ${t('expires')}: ${fmt(x.OtpExpires)}</div>
     ${(x.Sponsor||String(x.Flags||'').includes('ID_CHECK'))?`<label style="display:flex;gap:8px;align-items:center;color:#231f20"><input type="checkbox" id="k_${esc(x.ReqID)}" style="width:auto"> ${t('idOk')}${x.Sponsor?` (${t('sponsorL')}: ${esc(x.Sponsor)})`:''}</label>`:''}${String(x.Reason).startsWith('Replacement')&&its.some(i=>needsRet(i.item))?`<div class="small" style="background:#fff6d6;border-radius:8px;padding:8px;margin-top:8px"><b>${t('oldRet')}</b> ${t('repNote')}<select id="ro_${esc(x.ReqID)}" style="margin-top:6px"><option value="">${t('select')}</option><option value="Yes">${t('oldYes')}</option><option value="No">${t('oldNo')}</option></select><input id="rn_${esc(x.ReqID)}" placeholder="${t('oldNote')}" style="margin-top:6px"></div>`:''}
     ${its.some(i=>S.loanNames.includes(i.item))?`<div class="flag" style="margin-top:8px"><b>${t('loanBanner')}</b></div>`:''}${[...new Set(its.map(i=>i.item))].map(careDetails).join('')}<label>${t('otp')}</label><input id="o_${esc(x.ReqID)}" inputmode="numeric" maxlength="6" placeholder="••••••" class="otp" value="${S.hl===x.ReqID?esc(PRE):''}">
-    <button class="p" id="b_${esc(x.ReqID)}" onclick="issue('${esc(x.ReqID)}')">${t('issue')}</button><div id="m_${esc(x.ReqID)}"></div>
+    <button class="p" id="b_${esc(x.ReqID)}" onclick="issue('${esc(x.ReqID)}')">${t('issue')}</button><button class="s" style="width:100%;margin-top:6px" onclick="resendStaff('${esc(x.ReqID)}',this)">${t('staffResend')}</button><div id="m_${esc(x.ReqID)}"></div>
     ${S.role==='approver'?`<button class="d" style="margin-top:8px" onclick="voidReq('${esc(x.ReqID)}')">${t('void')}</button>`:''}`;
   }
   return h + '</div>';
