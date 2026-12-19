@@ -1,4 +1,4 @@
-const VERSION = '2.25.0';   // <-- the ONE version line. Bump it on every change (page shows it too)
+const VERSION = '2.25.1';   // <-- the ONE version line. Bump it on every change (page shows it too)
 /**
  * EcoOils Mentari — PPE Request • Approval • Store Issue System
  * Backend (Google Apps Script bound to the Google Sheet)
@@ -537,7 +537,7 @@ function itemsText_(items) {
   return items.map(function (i) { return i.qty + ' x ' + i.item + (i.size ? ' (' + i.size + ')' : ''); }).join(', ');
 }
 function fmt_(d) { return Utilities.formatDate(new Date(d), 'Asia/Jakarta', 'dd MMM yyyy HH:mm') + ' WIB'; }
-function mail_(to, subject, body, cc) { const o = { to: to, subject: subject, htmlBody: body, name: 'EcoOils Mentari HSSE' }; if (cc) o.cc = cc; MailApp.sendEmail(o); }
+function mail_(to, subject, body, cc) { if (emailsOff_() && !/PIN reset code|staff login code|PIN changed/i.test(String(subject))) return; const o = { to: to, subject: subject, htmlBody: body, name: 'EcoOils Mentari HSSE' }; if (cc) o.cc = cc; MailApp.sendEmail(o); }
 function tpl_(title, inner) {
   return '<div style="font-family:Arial,sans-serif;max-width:520px;margin:auto;border:1px solid #ddd;border-radius:8px;overflow:hidden">' +
     '<div style="background:#0b5d3b;color:#fff;padding:14px 18px;font-size:18px"><b>' + title + '</b></div>' +
@@ -1461,3 +1461,8 @@ function training_() {
   });
   return { ok: true, people: ppl, records: rows_('Training').map(function (t) { return { Timestamp: t.Timestamp, PersonID: t.PersonID, Name: t.Name, Company: t.Company, Score: t.Score, Total: t.Total }; }).reverse().slice(0, 400) };
 }
+
+/* ===== EMAILS SWITCH =====
+   Notices, digests and reminders are OFF unless Script Property EMAILS_OFF = no (Project Settings > Script properties).
+   PIN / OTP / login codes are never switched off, so "Forgot PIN" keeps working. */
+function emailsOff_() { try { return String(PropertiesService.getScriptProperties().getProperty('EMAILS_OFF') || 'yes').toLowerCase() !== 'no'; } catch (e) { return true; } }
